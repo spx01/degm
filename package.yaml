@@ -17,6 +17,8 @@ dependencies:
 - mtl
 - optics
 - optics-extra
+- generics-sop
+- singletons-base
 
 language: GHC2024
 default-extensions:
@@ -39,6 +41,7 @@ ghc-options:
 - -Wmissing-home-modules
 - -Wpartial-fields
 - -Wredundant-constraints
+- -Wno-name-shadowing
 # - -Wmissing-export-lists
 
 library:
@@ -65,3 +68,4 @@ tests:
     - -with-rtsopts=-N
     dependencies:
     - degm
+    - hspec
