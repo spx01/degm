@@ -48,7 +48,7 @@ build = seal $ do
   counterPort <- addStateless $ \n -> send (CounterChanged n) out
 
   -- router' @Input automatically converts Input -> dispatch to correct port
-  inPort <- addH $ portRouterFor @Input (togglePort :* counterPort :* Nil)
+  inPort <- addH $ routerPFor @Input (togglePort :* counterPort :* Nil)
 
   pure $ Actions inPort
 

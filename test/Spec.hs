@@ -159,7 +159,7 @@ routerTests = do
           withSealed (seal $ do
             pA <- addStateless $ \n -> lift (tell ["A: " ++ show (n :: Int)])
             pB <- addStateless $ \s -> lift (tell ["B: " ++ s])
-            p <- addH $ portRouterFor @TestInput (pA :* pB :* Nil)
+            p <- addH $ routerPFor @TestInput (pA :* pB :* Nil)
             pure $ RouterActions p
           ) $ \a -> do
             emit (InputA 42) (routerPort a)

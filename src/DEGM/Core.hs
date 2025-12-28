@@ -2,11 +2,11 @@
 {-# LANGUAGE FunctionalDependencies #-}
 
 module DEGM.Core (
-  Port, Node(..), Handler(..), Handler', HandlerU, (-:), NP(..), Sealed(..),
+  Port, Node(..), Handler(..), Handler', HandlerU(..), (-:), NP(..), Sealed(..),
   EmitM,
-  shared, settle, enqueueSend, emit, seal, router, withSealed, portRouter, addH,
-  stateless, addN, send, fromHandler, singleStep, portRouterFor, addStateless,
-  addShared, mkH
+  shared, settle, enqueueSend, emit, seal, router, withSealed, routerP, addH,
+  stateless, addN, send, fromHandler, singleStep, routerPFor, addStateless,
+  addShared, mkH, broadcast, broadcastP, placeholder, magnifyH, magnifyH'
 ) where
 
 import qualified Data.List.Singletons as SI
@@ -25,6 +25,8 @@ import Data.Functor.Contravariant
 import Data.Kind
 import Data.Tuple.Singletons (Fst, Snd)
 import Control.Monad
+import Data.Foldable
+import Data.Coerce
 
 data Dispatch s where
   Send :: a -> Port s a -> Dispatch s
@@ -49,10 +51,8 @@ data Handler s m st a = Handler
 instance Contravariant (Handler s m st) where
   contramap f (Handler h st0) = Handler (h . f) st0
 
-data HandlerU s m (p :: (Type, Type)) = HandlerU
-    { runHandlerU :: Handler' s m (Fst p) (Snd p)
-    , huInitState :: Fst p
-    }
+newtype HandlerU s m (p :: (Type, Type)) =
+  HandlerU (Handler s m (Fst p) (Snd p))
 
 newtype Handler'W s m st a = Handler'W { runHandlerW :: Handler' s m st a }
 
@@ -81,6 +81,12 @@ data Machine s m = Machine
 
 data Sealed m a where
   Sealed :: Machine s m -> a s -> Sealed m a
+
+runHandler' :: (Coercible h (Handler s m st a)) => h -> Handler' s m st a
+runHandler' = runHandler . coerce
+
+placeholder :: f s m st a -> BuildM s m ()
+placeholder _ = pure ()
 
 mkH :: st -> Handler' s m st a -> Handler s m st a
 mkH = flip Handler
@@ -193,7 +199,7 @@ class (Snd a ~ b) => IsSndOf a b
 instance (Snd a ~ b) => IsSndOf a b
 
 extractStates :: (AllZip IsFstOf ps sts) => NP (HandlerU s m) ps -> NP I sts
-extractStates = htrans (Proxy @IsFstOf) $ I . huInitState
+extractStates = htrans (Proxy @IsFstOf) $ I . (\(HandlerU h) -> hInitState h)
 
 router :: forall xs sts as s m.
   (Functor m, AllZip IsFstOf xs sts, AllZip IsSndOf xs as)
@@ -206,16 +212,16 @@ router handlers = Handler (go handlers) (extractStates handlers)
       => NP (HandlerU s m) xs'
       -> Handler' s m (NP I sts') (NS I as')
     go (hu :* _)  (Z (I a)) (I st :* sts) =
-      (\st' -> I st' :* sts) <$> runHandlerU hu a st
+      (\st' -> I st' :* sts) <$> runHandler' hu a st
     go (_ :* hus) (S ns)    (I st :* sts) =
       (I st :*) <$> go hus ns sts
     go Nil        ns        _             =
       case ns of
 
-portRouter :: forall s m xs. (Monad m)
+routerP :: forall s m xs. (Monad m)
   => NP (Port s) xs
   -> Handler s m () (NS I xs)
-portRouter ports = stateless (go ports)
+routerP ports = stateless (go ports)
   where
     go :: forall xs. NP (Port s) xs -> NS I xs -> EmitM s m ()
     go (p :* _)  (Z (I a)) = send a p
@@ -239,10 +245,10 @@ type SimpleSum a xs = (Generic a, Code a ~ MapSingleton xs, FlattenSOP xs)
 sumToNS :: (SimpleSum a xs) => a -> NS I xs
 sumToNS = flattenNS . unSOP . from
 
-portRouterFor :: forall a s m xs. (SimpleSum a xs, Monad m)
+routerPFor :: forall a s m xs. (SimpleSum a xs, Monad m)
   => NP (Port s) xs
   -> Handler s m () a
-portRouterFor = forSum . portRouter
+routerPFor = forSum . routerP
 
 forSum :: forall a xs f.
   (Contravariant f, SimpleSum a xs)
@@ -261,7 +267,45 @@ infixr 5 -:
 x -: xs = wrap x :* xs
 
 instance Wrappable (Handler s m st a) (HandlerU s m) '(st, a) where
-  wrap h = HandlerU (runHandler h) (hInitState h)
+  wrap = HandlerU
 
 instance Wrappable (Handler' s m st a) (Handler'W s m st) a where
   wrap = Handler'W
+
+broadcastP :: (Monad m) => [Port s a] -> Handler s m () a
+broadcastP ports = stateless $ \a -> traverse_ (send a) ports
+
+class (Snd p ~ a) => SndIs a (p :: (Type, Type))
+instance (Snd p ~ a) => SndIs a p
+
+broadcast :: forall xs sts a s m.
+  (Monad m, AllZip IsFstOf xs sts, All (SndIs a) xs)
+  => NP (HandlerU s m) xs
+  -> Handler s m (NP I sts) a
+broadcast handlers = Handler (go handlers) (extractStates handlers)
+  where
+    go :: forall xs' sts'.
+      (AllZip IsFstOf xs' sts', All (SndIs a) xs')
+      => NP (HandlerU s m) xs'
+      -> Handler' s m (NP I sts') a
+    go (HandlerU h :* hs) a (I st :* sts) = do
+      st' <- runHandler h a st
+      (I st' :*) <$> go hs a sts
+    go Nil _ Nil = pure Nil
+
+    extractStates :: forall xs' sts'.
+      AllZip IsFstOf xs' sts'
+      => NP (HandlerU s m) xs'
+      -> NP I sts'
+    extractStates (HandlerU h :* hs) = I (hInitState h) :* extractStates hs
+    extractStates Nil = Nil
+
+magnifyH' :: (Monad m)
+  => Lens' big small -> Handler' s m small a -> Handler' s m big a
+magnifyH' l h a big = do
+  small <- h a (view l big)
+  pure (set l small big)
+
+magnifyH :: (Monad m)
+  => Lens' big small -> big -> Handler s m small a -> Handler s m big a
+magnifyH l st0 h = Handler (magnifyH' l (runHandler h)) st0
