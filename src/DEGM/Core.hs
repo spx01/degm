@@ -3,16 +3,18 @@
 
 module DEGM.Core (
   Port, Node(..), Handler(..), Handler', HandlerU(..), (-:), NP(..), Sealed(..),
-  EmitM,
+  EmitM, BuildM, RunM, I(..), Handler'W(..),
   shared, settle, enqueueSend, emit, seal, router, withSealed, routerP, addH,
   stateless, addN, send, fromHandler, singleStep, routerPFor, addStateless,
-  addShared, mkH, broadcast, broadcastP, placeholder, magnifyH, magnifyH'
+  addShared, mkH, broadcast, broadcastP, placeholder, magnifyH, magnifyH',
+  barrier, barrier', fromNP
 ) where
 
 import qualified Data.List.Singletons as SI
 import qualified Data.Function.Singletons as SI
 import qualified Data.Sequence as S
 import qualified GHC.Generics as GHC
+import qualified Generics.SOP as SOP
 import Data.Sequence (Seq(..))
 import Control.Monad.Writer.Strict
 import Control.Monad.State.Strict
@@ -27,6 +29,7 @@ import Data.Tuple.Singletons (Fst, Snd)
 import Control.Monad
 import Data.Foldable
 import Data.Coerce
+import Data.Maybe
 
 data Dispatch s where
   Send :: a -> Port s a -> Dispatch s
@@ -94,9 +97,6 @@ mkH = flip Handler
 addH :: (Functor m) => Handler s m st a -> BuildM s m (Port s a)
 addH = addN . fromHandler
 
-addHandler :: (Functor m) => Handler s m st a -> BuildM s m (Port s a)
-addHandler = addN . fromHandler
-
 addN :: Node s m a -> BuildM s m (Port s a)
 addN node = do
   num <- incId
@@ -107,10 +107,10 @@ addShared :: (Monad m, SListI xs)
   => st
   -> NP (Handler'W s m st) xs
   -> BuildM s m (NP (Port s) xs)
-addShared st0 hs = shared st0 hs >>= htraverse' addHandler
+addShared st0 hs = shared st0 hs >>= htraverse' addH
 
 addStateless :: (Functor m) => (a -> EmitM s m ()) -> BuildM s m (Port s a)
-addStateless = addHandler . stateless
+addStateless = addH . stateless
 
 fromHandler :: (Functor m) => Handler s m st a -> Node s m a
 fromHandler (Handler h st0) = Node (run st0)
@@ -156,17 +156,22 @@ settle = gets mQueue >>= \case
   S.Empty -> pure ()
   _       -> singleStep >> settle
 
+splitSum :: forall s m xs. (SListI xs, Monad m)
+  => Port s (NS I xs)
+  -> NP (Handler s m ()) xs
+splitSum outPort = hmap (mkForwarder outPort) injections
+  where
+    mkForwarder :: Port s (NS I xs) -> Injection I xs a -> Handler s m () a
+    mkForwarder iPort (Fn inj) =
+      stateless (\a -> send (unK (inj (I a))) iPort)
+
 shared :: forall m s st xs. (Monad m, SListI xs)
   => st
   -> NP (Handler'W s m st) xs
   -> BuildM s m (NP (Handler s m ()) xs)
 shared st0 hs = do
   internalPort <- addH . mkH st0 . runHandlerW $ apHandlers hs
-  pure (hmap (mkForwarder internalPort) injections)
-  where
-    mkForwarder :: Port s (NS I xs) -> Injection I xs a -> Handler s m () a
-    mkForwarder iPort (Fn inj) =
-      stateless (\a -> send (unK (inj (I a))) iPort)
+  pure (splitSum internalPort)
 
 apHandlers :: forall m xs s st. (SListI xs)
   => NP (Handler'W s m st) xs
@@ -309,3 +314,33 @@ magnifyH' l h a big = do
 magnifyH :: (Monad m)
   => Lens' big small -> big -> Handler s m small a -> Handler s m big a
 magnifyH l st0 h = Handler (magnifyH' l (runHandler h)) st0
+
+heads :: (SListI xs) => NP [] xs -> Maybe (NP I xs)
+heads xs = hsequence (hmap listToMaybe xs)
+
+barrier' :: forall st s m xs. (Applicative m, SListI xs)
+  => Handler s m st (NP I xs)
+  -> Handler s m (st, NP [] xs) (NS I xs)
+barrier' h = mkH (hInitState h, hpure []) run
+  where
+    run a (st, buf) =  do
+      let buf' = put a buf
+      case heads buf' of
+        Just complete -> (, buf') <$> runHandler h complete st
+        Nothing       -> pure (st, buf')
+    put :: forall xs'. ()
+      => NS I xs'
+      -> NP [] xs'
+      -> NP [] xs'
+    put (Z (I x)) (front :* rest) = (x : front) :* rest
+    put (S s)     (front :* rest) = front :* put s rest
+
+barrier :: forall st s m xs. (SListI xs, Monad m)
+  => Handler s m st (NP I xs)
+  -> BuildM s m (NP (Handler s m ()) xs)
+barrier h = do
+  internalPort <- addH (barrier' h)
+  pure (splitSum internalPort)
+
+fromNP :: (Generic a, Code a ~ '[xs]) => NP I xs -> a
+fromNP np = SOP.to (SOP (Z np))
