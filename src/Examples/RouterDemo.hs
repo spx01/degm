@@ -7,6 +7,7 @@ import Generics.SOP
 import qualified GHC.Generics as GHC
 
 import DEGM.Core
+import DEGM.SOP
 
 -- | Minimal router' example showing Generic sum type support
 --

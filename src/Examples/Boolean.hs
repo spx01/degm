@@ -2,6 +2,8 @@
 module Examples.Boolean where
 
 import DEGM.Core
+import DEGM.SOP
+import Examples.Helpers
 
 import Control.Monad.Writer
 import Data.Functor.Contravariant
@@ -17,7 +19,7 @@ type ThreePort s = (Port s Bit, Port s Bit, Port s Bit)
 
 gate2 :: forall s. (Bit -> Bit -> Bit) -> OnePort s -> Build s (TwoPort s)
 gate2 op outPort = do
-  hs <- barrier (fromNP >$< stateless run)
+  hs <- fifoBarrier (fromNP >$< stateless run)
   let (h1 :* h2 :* Nil) = hs
   liftA2 (,) (addH h1) (addH h2)
   where
@@ -78,5 +80,5 @@ runTestCircuit = execWriter $ withSealed testCircuit $ run
 
 {-
 >>> runTestCircuit
-"computed sum True\ncomputed carry False\ncomputed sum False\ncomputed carry False\n"
+"computed sum True\ncomputed carry True\ncomputed sum False\ncomputed carry False\n"
 -}

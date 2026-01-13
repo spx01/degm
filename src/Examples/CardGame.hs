@@ -4,6 +4,7 @@ import Control.Monad.Writer.Strict
 import Data.Functor.Identity
 
 import DEGM.Core
+import DEGM.SOP
 
 -- | Simple card game: draw cards, play them for points, track score
 

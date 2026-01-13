@@ -8,6 +8,7 @@ import Generics.SOP
 import qualified GHC.Generics as GHC
 
 import DEGM.Core
+import DEGM.SOP
 import qualified Examples.CardGame as CG
 import qualified Examples.Inventory as Inv
 
@@ -26,7 +27,7 @@ main = hspec $ do
 -- Wrapper types for tests (seal requires `forall s. BuildM s m (a s)`)
 --------------------------------------------------------------------------------
 
-newtype SinglePort a s = SinglePort { getPort :: Port s a }
+newtype SinglePort a s = SinglePort { _getPort :: Port s a }
 
 data TwoPorts a b s = TwoPorts (Port s a) (Port s b)
 
