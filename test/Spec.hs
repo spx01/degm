@@ -11,9 +11,15 @@ import DEGM.Core
 import DEGM.SOP
 import qualified Examples.CardGame as CG
 import qualified Examples.Inventory as Inv
+import DragSliceSpec (dragSliceTests)
+import V2Spec (v2Tests)
 
 main :: IO ()
 main = hspec $ do
+  describe "DEGM.V2" $ do
+    v2Tests
+  describe "DEGM.V2 acceptance slice" $ do
+    dragSliceTests
   describe "DEGM.Core" $ do
     coreTests
   describe "Examples.CardGame" $ do
